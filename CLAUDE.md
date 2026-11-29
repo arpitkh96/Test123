@@ -33,7 +33,7 @@ npm ci                 # install (esbuild, @huggingface/transformers pinned to 4
 npm run fetch-model    # download the on-device model into web/models/ (gitignored; needs huggingface.co)
 npm run build          # -> web/dist/
 npm run dev            # watch + serve dist/ on :8080
-npm run test:e2e       # after build: 31 checks, exits non-zero on failure. Optional arg: screenshot dir
+npm run test:e2e       # after build: 33 checks, exits non-zero on failure. Optional arg: screenshot dir
 ```
 
 Always run `npm run build && npm run test:e2e` after changing `web/src`. Commit source only: **never commit
@@ -94,6 +94,9 @@ built output** (`dist/`, bundles, models). Pushing to the branch deploys via the
 - The YouTube API has no personalised feed, no "related videos" (removed 2023) and no watch history, so the feed
   comes from user-chosen sources and "Up next" from videos already seen this visit. Search costs 100 of the
   10,000 free daily quota units per page; channel uploads ~2 units; trending 1.
+- Search: submitting the same words doesn't change the hash, so the submit handler calls `runSearch` directly; `route()`
+  also re-runs a search whose last attempt errored or came back empty. If topic checks fail (`state.classify.error`),
+  `ev()` falls back to "show until checked" so nothing stays hidden forever, and `pump()` re-renders the page.
 - Shorts aren't flagged by the API: treated as Short if duration <= 60 s, or <= 180 s with `#shorts`.
 
 ## Cloud session environment
