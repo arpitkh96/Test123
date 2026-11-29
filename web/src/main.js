@@ -101,6 +101,12 @@ const NO_TOPICS = new Proxy({}, { get: () => false }); // topic checks off: topi
 const topicMode = () => state.settings.topicCheck;
 const ev = (v) => {
   const m = topicMode();
+  // If topic checks can't run (model failed, Gemini error), don't hide unchecked videos forever.
+  if (state.classify.error && state.prefs.mode === "strict") {
+    const prefs = { ...state.prefs, mode: "lenient" };
+    if (m === "local") return evaluate(v, prefs, state.scores[v.id], STRICTNESS[state.settings.strictness] ?? STRICTNESS.balanced);
+    if (m === "gemini") return evaluate(v, prefs, state.labels[v.id]);
+  }
   if (m === "off") return evaluate(v, state.prefs, NO_TOPICS);
   if (m === "local") return evaluate(v, state.prefs, state.scores[v.id], STRICTNESS[state.settings.strictness] ?? STRICTNESS.balanced);
   return evaluate(v, state.prefs, state.labels[v.id]);
@@ -118,7 +124,7 @@ function parseHash() {
 }
 function route() {
   state.route = parseHash();
-  if (state.route.view === "search" && state.route.q !== state.search.q) runSearch(state.route.q);
+  if (state.route.view === "search" && (state.route.q !== state.search.q || state.search.error || (!state.search.ids.length && !state.search.loading))) runSearch(state.route.q);
   if (state.route.view === "watch") ensureVideo(state.route.id);
   if (state.route.view !== "search") $("#q").value = state.route.view === "watch" ? $("#q").value : "";
   render();
@@ -128,7 +134,11 @@ window.addEventListener("hashchange", route);
 $("#searchForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const q = $("#q").value.trim();
-  if (q) location.hash = "#search=" + encodeURIComponent(q);
+  if (!q) return;
+  const target = "#search=" + encodeURIComponent(q);
+  // Same words as the page already shows: no hashchange fires, so search again directly.
+  if (location.hash === target) runSearch(q);
+  else location.hash = target;
 });
 
 /* ---------------- data: sources, categories, feed refresh ---------------- */
@@ -346,7 +356,12 @@ function needed() {
   return need;
 }
 let pumpTimer = null;
-setProgressHandler(({ loaded, total }) => { state.classify.loading = total ? Math.round((loaded / total) * 100) : null; renderStrip(); });
+setProgressHandler(({ loaded, total }) => {
+  const pct = total ? Math.round((loaded / total) * 100) : null;
+  if (pct === state.classify.loading) return;
+  state.classify.loading = pct;
+  if (state.route.view === "search") render(); else renderStrip();
+});
 function schedulePump(delay = 200) { if (!pumpTimer) pumpTimer = setTimeout(() => { pumpTimer = null; pump(); }, delay); }
 async function pump() {
   const k = state.classify;
@@ -387,10 +402,12 @@ async function pump() {
     }
   } catch (e) {
     if (e.code === "rate") { k.waitUntil = Date.now() + 60e3; schedulePump(60e3); }
-    else k.error = mode === "local" ? `The on-device model couldn’t run in this browser (${e.message}). Try Gemini in Settings.` : e.message;
+    else k.error = mode === "local" ? "The on-device topic model couldn’t load, so topic rules are skipped for now and videos are shown. Retry, or switch topic checks to Gemini in Settings." : e.message;
+    if (mode === "local") console.warn("On-device model failed:", e);
   } finally {
     k.running = false;
-    renderStrip();
+    // Re-render the page, not just the strip: after an error, unchecked videos fall back to being shown.
+    if (k.error) render(); else renderStrip();
   }
 }
 
@@ -536,7 +553,9 @@ function searchView() {
   if (s.error) return head + `<div class="empty"><h2>Search didn’t work</h2><p class="lede">${esc(s.error)}</p></div>`;
   if (s.loading && !items.length) return head + `<div class="empty"><h2>Searching YouTube…</h2></div>`;
   if (!items.length) return head + `<div class="empty"><h2>No results</h2><p class="lede">Try different words.</p></div>`;
-  let body = shown.length ? `<section class="grid" aria-label="Search results">${shown.map(({ v, e }) => videoCard(v, e)).join("")}</section>` : `<div class="empty"><h2>Your rules hide every result so far</h2></div>`;
+  let body = shown.length ? `<section class="grid" aria-label="Search results">${shown.map(({ v, e }) => videoCard(v, e)).join("")}</section>` : pending.length
+    ? `<div class="empty"><h2>Checking ${pending.length} results against your rules…</h2><p class="lede">${state.classify.loading != null ? `Downloading the on-device topic model (one time): ${state.classify.loading}%.` : "Results appear as they are checked."} To see results right away, choose “Show until checked” on the <a href="#rules">Rules</a> page.</p></div>`
+    : `<div class="empty"><h2>Your rules hide every result so far</h2><p class="lede">See which under “See which” above, or try different words.</p></div>`;
   if (s.showHidden && hidden.length) body += `<section class="panel" style="margin-top:24px"><h2>Hidden by your rules</h2>${hiddenList(hidden)}</section>`;
   body += `<div class="row" style="justify-content:center;margin-top:28px">${s.next ? `<button class="btn ghost" data-more ${s.loading ? "disabled" : ""}>${s.loading ? "Loading…" : "More results"}</button>` : ""}<span class="note">Each page of results uses 100 of your 10,000 daily YouTube quota units.</span></div>`;
   return head + body;

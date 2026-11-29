@@ -70,7 +70,7 @@ const calls = { keys: new Set(), geminiTopic: 0, compile: 0, anthropic: 0 };
       const q = u.searchParams.get("q");
       return json(r, { items: [{ id: { playlistId: "PL" + q.replace(/\W/g, "").slice(0, 30) }, snippet: { title: q, channelTitle: "Stanford Online" } }] });
     }
-    if (ep === "search") return json(r, { items: ["v3", "v4", "v5"].map((id) => ({ id: { videoId: id } })), pageInfo: { totalResults: 3 } });
+    if (ep === "search" && (calls.search = (calls.search || 0) + 1)) return json(r, { items: ["v3", "v4", "v5"].map((id) => ({ id: { videoId: id } })), pageInfo: { totalResults: 3 } });
     if (ep === "videos") return json(r, { items: (u.searchParams.get("id") || "").split(",").filter((id) => VIDS[id]).map(item) });
     return json(r, {});
   });
@@ -105,6 +105,9 @@ const calls = { keys: new Set(), geminiTopic: 0, compile: 0, anthropic: 0 };
   // First visit: setup card
   await pg.goto(BASE); await pg.waitForTimeout(400);
   check("setup card shown without keys", await pg.isVisible("text=Set up FilterTube"));
+  // A search before the key is set fails; the same search must work later (regression: it used to never re-run)
+  await pg.goto(BASE + "#search=black%20holes"); await pg.waitForTimeout(300);
+  check("search without a key explains why", /Add your YouTube API key/.test(await pg.textContent("main")));
 
   // Save separate YouTube and Gemini keys (topic checks default to on-device)
   await pg.goto(BASE + "#settings"); await pg.waitForTimeout(200);
@@ -129,6 +132,9 @@ const calls = { keys: new Set(), geminiTopic: 0, compile: 0, anthropic: 0 };
   check("search hides gossip (on-device)", !results.includes("Celebrity breakup drama EXPOSED"));
   check("search hides 4h video", !results.includes("4 hour podcast marathon"));
   if (shots) await pg.screenshot({ path: path.join(shots, "search.png") });
+  const searchesBefore = calls.search || 0;
+  await pg.press("#q", "Enter"); await pg.waitForTimeout(800);
+  check("pressing Search again with the same words searches again", (calls.search || 0) === searchesBefore + 1, `${searchesBefore} -> ${calls.search}`);
 
   // Embedded player with fullscreen; stays alive across re-renders
   await pg.click(".card .thumb"); await pg.waitForTimeout(800);
